@@ -1,9 +1,7 @@
 package ampere.station;
 
 import ampere.billing.BillingService;
-import ampere.charger.ACCharger;
 import ampere.charger.Charger;
-import ampere.charger.DCFastCharger;
 import ampere.request.ChargingRequest;
 import ampere.session.ChargingSession;
 import ampere.session.Receipt;
@@ -39,16 +37,11 @@ public final class ChargingStation {
     private boolean accepting = true;
 
     public ChargingStation() {
-        this(new ChargingBay[][] {
-            {new ChargingBay("A1", new ACCharger()), new ChargingBay("A2", new ACCharger()),
-             new ChargingBay("A3", new DCFastCharger())},
-            {new ChargingBay("B1", new ACCharger()), new ChargingBay("B2", new ACCharger()),
-             new ChargingBay("B3", new DCFastCharger())}
-        }, Clock.systemDefaultZone(), registration -> Thread.sleep(TICK_MILLIS));
+        this(StationLayout.standardGrid(), Clock.systemDefaultZone(), registration -> Thread.sleep(TICK_MILLIS));
     }
 
     public ChargingStation(ChargingBay[][] layout, Clock clock, ChargingTask.TickDelay delay) {
-        this.grid = copyGrid(layout);
+        this.grid = StationLayout.copyGrid(layout);
         this.clock = Objects.requireNonNull(clock, "Clock is required.");
         this.delay = Objects.requireNonNull(delay, "Tick delay is required.");
     }
@@ -331,25 +324,4 @@ public final class ChargingStation {
         }
     }
 
-    private static ChargingBay[][] copyGrid(ChargingBay[][] layout) {
-        Objects.requireNonNull(layout, "Bay layout is required.");
-        if (layout.length == 0) {
-            throw new IllegalArgumentException("The layout must have at least one bay.");
-        }
-        ChargingBay[][] copy = new ChargingBay[layout.length][];
-        HashSet<String> ids = new HashSet<>();
-        for (int row = 0; row < layout.length; row++) {
-            ChargingBay[] sourceRow = layout[row];
-            if (sourceRow == null || sourceRow.length == 0) {
-                throw new IllegalArgumentException("Each layout row must contain bays.");
-            }
-            copy[row] = sourceRow.clone();
-            for (ChargingBay bay : copy[row]) {
-                if (bay == null || !ids.add(bay.getId())) {
-                    throw new IllegalArgumentException("The layout requires non-null bays with unique IDs.");
-                }
-            }
-        }
-        return copy;
-    }
 }
