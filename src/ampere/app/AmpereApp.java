@@ -5,6 +5,7 @@ import ampere.station.ChargingStation;
 import ampere.storage.BinarySessionBackup;
 import ampere.storage.CsvSessionStore;
 import ampere.storage.TextReceiptWriter;
+import ampere.thread.StationMonitor;
 import ampere.vehicle.VehicleRegistry;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -41,6 +42,7 @@ public final class AmpereApp {
             return;
         }
 
+        StationMonitor monitor = new StationMonitor(station);
         TextReceiptWriter.ExportQueue exportQueue =
                 new TextReceiptWriter.ExportQueue(new TextReceiptWriter(receiptsDir));
         exportQueue.start();
@@ -51,7 +53,8 @@ public final class AmpereApp {
         ConsoleMenu menu = null;
         try (Scanner scanner = new Scanner(System.in)) {
             ConsoleInput input = new ConsoleInput(scanner);
-            menu = new ConsoleMenu(input, registry, station, csvStore, binaryBackup, exportQueue);
+            menu = new ConsoleMenu(input, registry, station, monitor, csvStore, binaryBackup, exportQueue);
+            monitor.start();
             menu.run();
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
@@ -63,6 +66,13 @@ public final class AmpereApp {
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
                 System.out.println("Interrupted while draining active charging work.");
+            }
+
+            try {
+                monitor.stopAndJoin();
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                System.out.println("Interrupted while stopping the station monitor.");
             }
 
             try {
