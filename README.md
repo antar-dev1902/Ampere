@@ -18,51 +18,60 @@ javac -encoding UTF-8 --release 17 -Xlint:all -d out $javaFiles
 java -cp out ampere.app.AmpereApp
 ```
 
-Final milestone demonstration (when `ConcurrentRequestDemo` is added in the final milestone):
+Run the concurrency and threading demonstration:
 
 ```powershell
 java -cp out ampere.thread.ConcurrentRequestDemo
 ```
 
-## Milestones
-- **First Evaluation (E1 — 15 classes):** In-memory vehicle registration, 2 x 3 station grid (`A1 AC, A2 AC, A3 DC` / `B1 AC, B2 AC, B3 DC`), compatible bay assignment and waiting queue, multithreaded charging workers (`350 ms` ticks), base-rate billing, and in-memory receipts/history.
-- **Final Milestone (30 classes):** Adds checked exceptions, dedicated registration validator and console input helper, station layout and energy meter extraction, peak-hour pricing, immutable station snapshots, daemon monitor, report sorting/filtering, CSV/text/binary storage, cancellation verification, and syllabus threading demonstrations.
-
 ## Package Layout
-- `ampere.app` — application entry point and console menu (`AmpereApp`, `ConsoleMenu`)
-- `ampere.vehicle` — vehicle model and registration registry (`Vehicle`, `VehicleRegistry`)
-- `ampere.request` — validated charging requests (`ChargingRequest`)
+- `ampere.app` — entry point, console input helper, and menu (`AmpereApp`, `ConsoleMenu`, `ConsoleInput`)
+- `ampere.vehicle` — vehicle model, validator, registry, and checked vehicle exceptions (`Vehicle`, `VehicleRegistry`, `VehicleRegistrationValidator`, `InvalidVehicleException`, `DuplicateVehicleException`)
+- `ampere.request` — validated charging requests (`ChargingRequest`, `DuplicateChargingRequestException`)
 - `ampere.charger` — charger hierarchy (`Charger`, `ACCharger`, `DCFastCharger`)
-- `ampere.station` — bay grid, station coordination, and waiting queue (`ChargingBay`, `ChargingStation`, `WaitingQueue`)
-- `ampere.thread` — worker task (`ChargingTask`)
-- `ampere.session` — live session state and immutable receipts (`ChargingSession`, `Receipt`)
-- `ampere.billing` — rate lookup and receipt generation (`BillingService`)
-- `ampere.storage` *(Final milestone)* — CSV history, receipt text export, and binary backup
+- `ampere.station` — bay grid, station coordination, and waiting queue (`ChargingBay`, `ChargingStation`, `StationLayout`, `WaitingQueue`)
+- `ampere.thread` — worker task and concurrency demo (`ChargingTask`, `ConcurrentRequestDemo`)
+- `ampere.session` — live session state, immutable snapshots, and receipts (`ChargingSession`, `StationSnapshot`, `Receipt`)
+- `ampere.billing` — peak-aware billing, energy meter, and reports (`BillingService`, `SimulatedEnergyMeter`, `SessionReportService`, `SessionCostComparator`)
+- `ampere.storage` — CSV store, background text receipt export queue, and binary backup (`CsvSessionStore`, `TextReceiptWriter`, `BinarySessionBackup`)
 
-## E1 Menu
+## Final Menu (`0`–`17`)
 ```text
-1 Register
-2 Bays
-3 Request
-4 Active and waiting
-5 History
-6 Wait until idle
-0 Exit
+1  Register
+2  Bays
+3  Request
+4  Active and waiting
+5  History
+6  Wait until idle
+7  Cancel session
+8  Sort by cost
+9  Totals and daily summary
+10 Export receipt (queue)
+11 Save CSV
+12 Write binary backup
+13 Restore binary backup
+14 Filter history by registration
+15 Monitor sample
+16 Expanded reports (1 Paged search, 2 Unique registrations, 3 Top 5 by cost)
+17 Export results
+0  Exit
 ```
 
-## Registration & Station Rules
-- **Registration Normalization:** Whitespace and ASCII hyphens (`-`) are removed and letters are uppercased with `Locale.ROOT`. The normalized registration must be 4–12 ASCII letters/digits (for example, `PB01AB1234`). Duplicates are rejected.
-- **Per-Run Registrations:** Vehicle details (battery capacity and supported charger types) are stored in memory for the current run only and must be registered again after restarting the application. Completed receipts persist in the final milestone.
-- **Charging Ticks & Base Rates:** Normal ticks take `350 ms`. `AC` delivers up to `1 kWh` per tick at `12 Rs/kWh`; `DC` delivers up to `3 kWh` per tick at `18 Rs/kWh` (peak `18:00–22:00` `+3 Rs/kWh` is added in the final milestone).
+## Reports & Background Export
+- **Option 10 (Export receipt):** Queues a completed receipt into `TextReceiptWriter.ExportQueue` and prints `Export queued` immediately. The background worker writes `data/receipts/receipt-<id>.txt` independently while you continue using the menu.
+- **Option 17 (Export results):** Calls `drainResults()` to display completed file paths or export errors. Remaining export results are also drained and printed during normal shutdown before `data/sessions.csv` is saved.
+- **Option 16 (Expanded reports):** Uses `SessionReportService` on a fresh `station.getHistory()` copy for paged search (optional registration, `yyyy-MM-dd` finish date, `AC`/`DC` type, page number with fixed size `10`), sorted unique registrations, and top-5 bills.
 
-## Storage Paths (Final Milestone, Relative to Project Root)
-- `data/sessions.csv` — primary completed session history
-- `data/sessions.bin` — optional binary backup
-- `data/receipts/receipt-<id>.txt` — exported text receipts
+## Registration, Rates & Storage Paths
+- **Registration Normalization:** Whitespace and ASCII hyphens (`-`) are removed and letters are uppercased with `Locale.ROOT`. The normalized registration must be 4–12 ASCII letters/digits (e.g. `PB01AB1234`).
+- **Per-Run Registrations:** Vehicle details are in memory per run and must be registered again after restarting. Completed receipts persist in CSV.
+- **Charging Ticks & Rates:** Normal ticks take `350 ms`. `AC` delivers up to `1 kWh/tick` (`12 Rs/kWh` off-peak), `DC` delivers up to `3 kWh/tick` (`18 Rs/kWh` off-peak), with `+3 Rs/kWh` peak surcharge for sessions starting `18:00`–`21:59` station-local time.
+- **Storage Paths (Relative to Project Root):**
+  - `data/sessions.csv` — primary completed history
+  - `data/sessions.bin` — optional binary backup
+  - `data/receipts/receipt-<id>.txt` — exported text receipts
 
-Run the application from the same project root directory each time so relative `data/` paths resolve consistently.
-
-## End-to-End Sample Input (E1)
+## End-to-End Sample Input
 Start `java -cp out ampere.app.AmpereApp` and enter one line per prompt:
 
 ```text
@@ -78,7 +87,14 @@ AC
 5
 6
 5
+10
+1
+17
+16
+2
+3
+0
 0
 ```
 
-Expected outcome: registers `PB10AB4321`, starts an AC charging session for `5 kWh`, waits until idle, prints a completed receipt for `5 kWh` at `12 Rs/kWh` (`60 Rs`), leaves the vehicle at `15/40 kWh` (`37%` battery), and exits cleanly.
+Expected outcome: registers `PB10AB4321`, charges `5 kWh` AC (`60 Rs` off-peak, `75 Rs` peak), queues receipt `#1` for background export, displays the exported file path in `data/receipts/receipt-1.txt`, shows `PB10AB4321` in unique registrations and top-5 bills, saves `data/sessions.csv`, and exits cleanly.
