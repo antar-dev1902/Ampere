@@ -1,13 +1,16 @@
 package ampere.session;
 
 import ampere.charger.Charger;
+import java.io.Serializable;
 import java.time.LocalDateTime;
 
 /**
- * Immutable bill for one completed session (all fields final, no setters).
- * Natural ordering is ascending session ID.
+ * Immutable final bill for one completed charging session.
+ * All fields are final and there are no setters.
  */
-public final class Receipt implements Comparable<Receipt> {
+public final class Receipt implements Serializable, Comparable<Receipt> {
+
+    private static final long serialVersionUID = 1L;
 
     private final long sessionId;
     private final String registration;
@@ -38,6 +41,7 @@ public final class Receipt implements Comparable<Receipt> {
         if (totalRupees != (long) deliveredKwh * ratePerKwh) {
             throw new IllegalArgumentException("Total must equal deliveredKwh * ratePerKwh.");
         }
+
         this.sessionId = sessionId;
         this.registration = registration;
         this.driverName = driverName;
@@ -94,6 +98,7 @@ public final class Receipt implements Comparable<Receipt> {
         return totalRupees;
     }
 
+    // Builds a readable multi-line bill string using StringBuilder
     public String summary() {
         StringBuilder text = new StringBuilder();
         text.append("Receipt #").append(sessionId).append("\n");
@@ -108,35 +113,36 @@ public final class Receipt implements Comparable<Receipt> {
         return text.toString();
     }
 
+    // Sorts receipts in ascending order of session ID
     @Override
     public int compareTo(Receipt other) {
-        return Long.compare(sessionId, other.sessionId);
+        return Long.compare(this.sessionId, other.sessionId);
     }
 
+    // Two receipts are equal only if every single field matches
     @Override
     public boolean equals(Object obj) {
         if (this == obj) {
             return true;
         }
-        if (obj == null || getClass() != obj.getClass()) {
+        if (!(obj instanceof Receipt)) {
             return false;
         }
         Receipt other = (Receipt) obj;
         return sessionId == other.sessionId
+                && deliveredKwh == other.deliveredKwh
+                && ratePerKwh == other.ratePerKwh
+                && totalRupees == other.totalRupees
                 && registration.equals(other.registration)
                 && driverName.equals(other.driverName)
                 && bayId.equals(other.bayId)
                 && type == other.type
                 && startedAt.equals(other.startedAt)
-                && finishedAt.equals(other.finishedAt)
-                && deliveredKwh == other.deliveredKwh
-                && ratePerKwh == other.ratePerKwh
-                && totalRupees == other.totalRupees;
+                && finishedAt.equals(other.finishedAt);
     }
 
     @Override
     public int hashCode() {
-        // Equal receipts have equal session IDs, so this is consistent with equals.
         return Long.hashCode(sessionId);
     }
 
