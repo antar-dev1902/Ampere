@@ -1,10 +1,12 @@
 package ampere.station;
 
 import ampere.billing.BillingService;
+import ampere.billing.SimulatedEnergyMeter;
 import ampere.charger.Charger;
 import ampere.request.ChargingRequest;
 import ampere.session.ChargingSession;
 import ampere.session.Receipt;
+import ampere.session.StationSnapshot;
 import ampere.thread.ChargingTask;
 import java.time.Clock;
 import java.time.Duration;
@@ -121,47 +123,37 @@ public final class ChargingStation {
         return List.copyOf(history);
     }
 
-    public synchronized String describeState() {
-        StringBuilder text = new StringBuilder("Bays:\n");
+    public String describeState() {
+        return snapshot().format();
+    }
+
+    public synchronized StationSnapshot snapshot() {
+        List<List<StationSnapshot.BayView>> bayRows = new ArrayList<>();
         for (ChargingBay[] row : grid) {
+            List<StationSnapshot.BayView> bays = new ArrayList<>();
             for (ChargingBay bay : row) {
-                text.append("  ").append(bay.getId()).append(' ')
-                    .append(bay.getCharger().getType()).append(' ')
-                    .append(active.containsKey(bay.getId()) ? "occupied" : "free");
+                bays.add(new StationSnapshot.BayView(bay.getId(), bay.getCharger().getType(),
+                        active.containsKey(bay.getId())));
             }
-            text.append('\n');
+            bayRows.add(bays);
         }
 
-        text.append("Active sessions:\n");
-        if (active.isEmpty()) {
-            text.append("  None\n");
-        }
+        List<StationSnapshot.SessionView> activeViews = new ArrayList<>();
         for (ChargingSession session : active.values()) {
             ChargingRequest request = session.getRequest();
             int delivered = session.getDeliveredKwh();
-            long battery = (100L * (request.getStartingKwh() + (long) delivered))
-                / request.getVehicle().getCapacityKwh();
-            text.append("  #").append(session.getId()).append(" | ").append(session.getBay().getId())
-                .append(" | ").append(request.getVehicle().getRegistration())
-                .append(" | ").append(request.getType())
-                .append(" | ").append(delivered).append('/').append(request.getRequestedKwh())
-                .append(" kWh | Battery ").append(battery).append('%');
-            if (session.isCancellationRequested()) {
-                text.append(" | Cancelling");
-            }
-            text.append('\n');
+            int batteryPercent = SimulatedEnergyMeter.batteryPercent(request, delivered);
+            activeViews.add(new StationSnapshot.SessionView(session.getId(), session.getBay().getId(),
+                    request.getVehicle().getRegistration(), request.getType(), delivered, request.getRequestedKwh(),
+                    batteryPercent, session.isCancellationRequested()));
         }
 
-        text.append("Waiting requests:\n");
-        if (waiting.isEmpty()) {
-            text.append("  None\n");
-        }
+        List<StationSnapshot.RequestView> waitingViews = new ArrayList<>();
         for (ChargingRequest request : waiting.snapshot()) {
-            text.append("  ").append(request.getVehicle().getRegistration())
-                .append(" | ").append(request.getType())
-                .append(" | ").append(request.getRequestedKwh()).append(" kWh\n");
+            waitingViews.add(new StationSnapshot.RequestView(request.getVehicle().getRegistration(),
+                    request.getType(), request.getRequestedKwh()));
         }
-        return text.toString();
+        return new StationSnapshot(bayRows, activeViews, waitingViews);
     }
 
     public synchronized void restoreHistory(List<Receipt> receipts) {
