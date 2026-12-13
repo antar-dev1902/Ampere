@@ -8,6 +8,7 @@ import ampere.station.ChargingStation;
 import ampere.storage.BinarySessionBackup;
 import ampere.storage.CsvSessionStore;
 import ampere.storage.TextReceiptWriter;
+import ampere.thread.StationMonitor;
 import ampere.vehicle.DuplicateVehicleException;
 import ampere.vehicle.InvalidVehicleException;
 import ampere.vehicle.Vehicle;
@@ -33,6 +34,7 @@ public class ConsoleMenu {
     private final ConsoleInput input;
     private final VehicleRegistry registry;
     private final ChargingStation station;
+    private final StationMonitor monitor;
     private final CsvSessionStore csvStore;
     private final BinarySessionBackup binaryBackup;
     private final TextReceiptWriter.ExportQueue exportQueue;
@@ -41,16 +43,18 @@ public class ConsoleMenu {
     public ConsoleMenu(ConsoleInput input,
                        VehicleRegistry registry,
                        ChargingStation station,
+                       StationMonitor monitor,
                        CsvSessionStore csvStore,
                        BinarySessionBackup binaryBackup,
                        TextReceiptWriter.ExportQueue exportQueue) {
-        if (input == null || registry == null || station == null
+        if (input == null || registry == null || station == null || monitor == null
                 || csvStore == null || binaryBackup == null || exportQueue == null) {
             throw new IllegalArgumentException("All menu dependencies are required.");
         }
         this.input = input;
         this.registry = registry;
         this.station = station;
+        this.monitor = monitor;
         this.csvStore = csvStore;
         this.binaryBackup = binaryBackup;
         this.exportQueue = exportQueue;
@@ -97,8 +101,8 @@ public class ConsoleMenu {
             } else if ("14".equals(trimmed)) {
                 handleFilterByRegistration();
             } else if ("15".equals(trimmed)) {
-                System.out.println("Monitor sample (StationMonitor pending Member 2):");
-                System.out.println(station.describeState());
+                System.out.println("Latest monitor sample:");
+                System.out.println(monitor.latest().format());
             } else if ("16".equals(trimmed)) {
                 handleExpandedReports();
             } else if ("17".equals(trimmed)) {
