@@ -14,7 +14,6 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 
 public final class StationTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
@@ -22,7 +21,7 @@ public final class StationTest {
     public static void main(String[] args) throws InterruptedException {
         testBayAndLayout();
         testWaitingQueue();
-        testLastBayHandoff();
+        testTwoCarsOneBay();
         testCancellation();
         testRejectedRequests();
         System.out.println("All station tests passed.");
@@ -31,157 +30,151 @@ public final class StationTest {
     private static void testBayAndLayout() {
         Charger charger = new ACCharger();
         ChargingBay bay = new ChargingBay("TEST1", charger);
-        check(bay.getId().equals("TEST1"), "Bay should keep its ID.");
-        check(bay.getCharger() == charger, "Bay should keep its charger.");
+        check("TEST1".equals(bay.getId()), "The bay should keep its ID.");
+        check(bay.getCharger() == charger, "The bay should keep its charger.");
         expectException(IllegalArgumentException.class, () -> new ChargingBay(" ", charger));
 
         ChargingBay[][] grid = StationLayout.standardGrid();
-        check(grid.length == 2 && grid[0].length == 3 && grid[1].length == 3,
-                "Standard layout should have two rows of three bays.");
+        check(grid.length == 2, "The station should have two rows.");
         for (ChargingBay[] row : grid) {
-            check(row[0].getCharger().getType() == Charger.Type.AC
-                            && row[1].getCharger().getType() == Charger.Type.AC
-                            && row[2].getCharger().getType() == Charger.Type.DC,
-                    "Each row should contain AC, AC, then DC.");
+            check(row.length == 3, "Each row should have three bays.");
+            check(row[0].getCharger().getType() == Charger.Type.AC, "The first bay should be AC.");
+            check(row[1].getCharger().getType() == Charger.Type.AC, "The second bay should be AC.");
+            check(row[2].getCharger().getType() == Charger.Type.DC, "The third bay should be DC.");
         }
-        check(grid[0][2].getId().equals("A3") && grid[1][2].getId().equals("B3"),
-                "The two DC bays should be A3 and B3.");
+        check("A3".equals(grid[0][2].getId()), "The first DC bay should be A3.");
+        check("B3".equals(grid[1][2].getId()), "The second DC bay should be B3.");
 
         ChargingBay[][] copy = StationLayout.copyGrid(grid);
         grid[0][0] = null;
-        check(copy[0][0].getId().equals("A1"), "Changing the original row should not change its copy.");
-        expectException(IllegalArgumentException.class,
-                () -> StationLayout.copyGrid(new ChargingBay[][] {{bay, bay}}));
-        System.out.println("PASS: bay validation, six-bay layout, row copying, and duplicate bay IDs");
+        check("A1".equals(copy[0][0].getId()), "Changing the original row should leave the copy intact.");
+
+        ChargingBay[][] duplicates = {{bay, bay}};
+        expectException(IllegalArgumentException.class, () -> StationLayout.copyGrid(duplicates));
+        System.out.println("PASS: bay and layout");
     }
 
     private static void testWaitingQueue() {
         WaitingQueue queue = new WaitingQueue();
-        ChargingRequest firstAc = request("AC01", Charger.Type.AC);
-        ChargingRequest firstDc = request("DC01", Charger.Type.DC);
-        ChargingRequest secondAc = request("AC02", Charger.Type.AC);
-        ChargingRequest secondDc = request("DC02", Charger.Type.DC);
-        queue.add(firstAc);
-        queue.add(firstDc);
-        queue.add(secondAc);
-        queue.add(secondDc);
+        ChargingRequest ac1 = request("AC01", Charger.Type.AC);
+        ChargingRequest dc1 = request("DC01", Charger.Type.DC);
+        ChargingRequest ac2 = request("AC02", Charger.Type.AC);
+        ChargingRequest dc2 = request("DC02", Charger.Type.DC);
+        List<ChargingRequest> arrivals = List.of(ac1, dc1, ac2, dc2);
+        for (ChargingRequest car : arrivals) {
+            queue.add(car);
+        }
 
-        List<ChargingRequest> original = queue.snapshot();
-        check(queue.removeFirstCompatible(Charger.Type.DC) == firstDc,
-                "The first compatible DC request should come out first.");
-        check(queue.snapshot().equals(List.of(firstAc, secondAc, secondDc)),
-                "Requests left in the queue should keep their order.");
-        check(original.size() == 4, "The earlier queue snapshot should remain intact.");
-        check(queue.removeFirstCompatible(Charger.Type.AC) == firstAc, "AC requests should stay in order.");
-        check(queue.removeFirstCompatible(Charger.Type.AC) == secondAc, "The second AC request should follow.");
-        check(queue.removeFirstCompatible(Charger.Type.AC) == null, "No AC request should remain.");
-        check(queue.removeFirstCompatible(Charger.Type.DC) == secondDc && queue.isEmpty(),
-                "The second DC request should be the last remaining request.");
-        System.out.println("PASS: compatible selection, queue order, and independent snapshots");
+        List<ChargingRequest> before = queue.snapshot();
+        check(queue.removeFirstCompatible(Charger.Type.DC) == dc1, "DC01 should get the next DC bay.");
+        check(queue.snapshot().equals(List.of(ac1, ac2, dc2)), "Other cars should keep their order.");
+        check(before.equals(arrivals), "The earlier snapshot should still contain all four cars.");
+        check(queue.removeFirstCompatible(Charger.Type.AC) == ac1, "AC01 should be first for AC.");
+        check(queue.removeFirstCompatible(Charger.Type.AC) == ac2, "AC02 should be next for AC.");
+        check(queue.removeFirstCompatible(Charger.Type.AC) == null, "No AC cars should be left.");
+        check(queue.removeFirstCompatible(Charger.Type.DC) == dc2, "DC02 should be last.");
+        check(queue.isEmpty(), "The queue should be empty.");
+        System.out.println("PASS: waiting queue");
     }
 
-    private static void testLastBayHandoff() throws InterruptedException {
-        CountDownLatch allowCharging = new CountDownLatch(1);
-        ChargingStation station = oneDcBay(allowCharging);
-        Thread first = new Thread(() -> station.submit(request("DC01", Charger.Type.DC)), "test-DC01");
-        Thread second = new Thread(() -> station.submit(request("DC02", Charger.Type.DC)), "test-DC02");
-        String winner;
-        String queued;
+    private static void testTwoCarsOneBay() throws InterruptedException {
+        CountDownLatch chargingGate = new CountDownLatch(1);
+        ChargingStation station = oneDcBay(chargingGate);
+        Thread first = new Thread(() -> station.submit(request("DC01", Charger.Type.DC)));
+        Thread second = new Thread(() -> station.submit(request("DC02", Charger.Type.DC)));
+        StationSnapshot beforeCharging;
 
+        // Hold the charging workers in place while we inspect the bay and queue.
         try {
             first.start();
             second.start();
             first.join(TIMEOUT.toMillis());
             second.join(TIMEOUT.toMillis());
-            check(!first.isAlive() && !second.isAlive(), "Both requests should finish submitting.");
+            check(!first.isAlive() && !second.isAlive(), "Both submissions should finish.");
 
-            StationSnapshot snapshot = station.snapshot();
-            check(snapshot.getActive().size() == 1, "Only one vehicle may occupy D1.");
-            check(snapshot.getWaiting().size() == 1, "The other vehicle should be waiting.");
-            winner = snapshot.getActive().get(0).registration();
-            queued = snapshot.getWaiting().get(0).registration();
-            check(!winner.equals(queued), "The two requests should belong to different vehicles.");
+            beforeCharging = station.snapshot();
+            check(beforeCharging.getActive().size() == 1, "One car should have the bay.");
+            check(beforeCharging.getWaiting().size() == 1, "One car should be waiting.");
             check(!station.awaitIdle(Duration.ZERO), "The station should be busy.");
         } finally {
-            allowCharging.countDown();
+            chargingGate.countDown();
         }
 
-        check(station.awaitIdle(TIMEOUT), "Both sessions should finish after opening the gate.");
+        check(station.awaitIdle(TIMEOUT), "Both sessions should finish.");
         List<Receipt> receipts = station.getHistory();
-        check(receipts.size() == 2, "Both vehicles should receive a receipt.");
-        check(receipts.get(0).getRegistration().equals(winner)
-                        && receipts.get(1).getRegistration().equals(queued),
-                "The queued vehicle should finish after the first vehicle.");
+        check(receipts.size() == 2, "Both cars should get a receipt.");
+
+        String activeCar = beforeCharging.getActive().get(0).registration();
+        String waitingCar = beforeCharging.getWaiting().get(0).registration();
+        check(!activeCar.equals(waitingCar), "The active and waiting cars should be different.");
+        check(activeCar.equals(receipts.get(0).getRegistration()), "The active car should finish first.");
+        check(waitingCar.equals(receipts.get(1).getRegistration()), "The waiting car should finish second.");
         for (Receipt receipt : receipts) {
-            check(receipt.getBayId().equals("D1"), "Both vehicles should use D1.");
-            check(receipt.getDeliveredKwh() == 4, "The last charging tick should stop at 4 kWh.");
+            check("D1".equals(receipt.getBayId()), "Both cars should use bay D1.");
+            check(receipt.getDeliveredKwh() == 4, "Each car should receive 4 kWh.");
         }
-        System.out.println("PASS: no double booking, same-bay handoff, and capped charging ticks");
+        System.out.println("PASS: two cars sharing one bay");
     }
 
     private static void testCancellation() throws InterruptedException {
-        CountDownLatch allowCharging = new CountDownLatch(1);
-        ChargingStation station = oneDcBay(allowCharging);
+        CountDownLatch chargingGate = new CountDownLatch(1);
+        ChargingStation station = oneDcBay(chargingGate);
+        ChargingRequest first = request("DC11", Charger.Type.DC);
+        ChargingRequest second = request("DC12", Charger.Type.DC);
         long cancelledId;
-
         try {
-            cancelledId = station.submit(request("DC11", Charger.Type.DC)).sessionId();
-            check(!station.submit(request("DC12", Charger.Type.DC)).started(), "DC12 should wait.");
-            expectException(IllegalArgumentException.class,
-                    () -> station.submit(request("DC11", Charger.Type.DC)));
-            expectException(IllegalArgumentException.class,
-                    () -> station.submit(request("DC12", Charger.Type.DC)));
+            cancelledId = station.submit(first).sessionId();
+            check(!station.submit(second).started(), "DC12 should be waiting.");
+            expectException(IllegalArgumentException.class, () -> station.submit(first));
+            expectException(IllegalArgumentException.class, () -> station.submit(second));
             check(station.cancel(cancelledId), "The first cancellation should succeed.");
-            check(!station.cancel(cancelledId), "A repeated cancellation should be rejected.");
+            check(!station.cancel(cancelledId), "The second cancellation should return false.");
         } finally {
-            allowCharging.countDown();
+            chargingGate.countDown();
         }
 
-        check(station.awaitIdle(TIMEOUT), "The waiting vehicle should finish after cancellation.");
+        check(station.awaitIdle(TIMEOUT), "DC12 should finish after taking the bay.");
         List<Receipt> receipts = station.getHistory();
-        check(receipts.size() == 1, "Only the waiting vehicle should receive a receipt.");
+        check(receipts.size() == 1, "Only DC12 should get a receipt.");
         Receipt receipt = receipts.get(0);
-        check(receipt.getSessionId() != cancelledId && receipt.getRegistration().equals("DC12"),
-                "The receipt must belong to DC12.");
-        check(receipt.getBayId().equals("D1"), "DC12 should inherit the cancelled session's bay.");
-        check(!station.snapshot().getGrid().get(0).get(0).occupied(), "D1 should be free again.");
-        System.out.println("PASS: duplicate rejection, cancellation without billing, and bay release");
+        check("DC12".equals(receipt.getRegistration()), "The receipt should belong to DC12.");
+        check(receipt.getSessionId() != cancelledId, "The cancelled session should have no receipt.");
+        check("D1".equals(receipt.getBayId()), "DC12 should use bay D1.");
+        StationSnapshot snapshot = station.snapshot();
+        check(!snapshot.getGrid().get(0).get(0).occupied(), "Bay D1 should be free again.");
+        System.out.println("PASS: cancellation and duplicate requests");
     }
 
     private static void testRejectedRequests() {
         ChargingStation station = oneDcBay(new CountDownLatch(0));
-        expectException(IllegalArgumentException.class,
-                () -> station.submit(request("AC01", Charger.Type.AC)));
+        expectException(IllegalArgumentException.class, () -> station.submit(request("AC01", Charger.Type.AC)));
         station.stopAccepting();
-        expectException(IllegalStateException.class,
-                () -> station.submit(request("DC01", Charger.Type.DC)));
-        System.out.println("PASS: incompatible charger and closed station reject new requests");
+        expectException(IllegalStateException.class, () -> station.submit(request("DC01", Charger.Type.DC)));
+        System.out.println("PASS: rejected requests");
     }
 
-    private static ChargingStation oneDcBay(CountDownLatch allowCharging) {
-        ChargingBay[][] layout = {{new ChargingBay("D1", new DCFastCharger())}};
-        return new ChargingStation(layout, Clock.systemDefaultZone(), registration -> {
-            if (!allowCharging.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)) {
-                throw new AssertionError("Timed out waiting for charging permission.");
-            }
-        });
+    private static ChargingStation oneDcBay(CountDownLatch chargingGate) {
+        ChargingBay[][] grid = {{new ChargingBay("D1", new DCFastCharger())}};
+        return new ChargingStation(grid, Clock.systemDefaultZone(), registration -> chargingGate.await());
     }
 
     private static ChargingRequest request(String registration, Charger.Type type) {
-        Vehicle vehicle = new Vehicle("Test driver", registration, Set.of(type), 60);
-        return new ChargingRequest(vehicle, type, 0, 4, LocalDateTime.now());
+        Vehicle car = new Vehicle("Test driver", registration, Set.of(type), 60);
+        // The car starts at 0 kWh and requests 4 kWh.
+        return new ChargingRequest(car, type, 0, 4, LocalDateTime.now());
     }
 
     private static void expectException(Class<? extends RuntimeException> expected, Runnable action) {
+        String message = "Expected " + expected.getSimpleName() + ".";
         try {
             action.run();
         } catch (RuntimeException error) {
-            if (expected.isInstance(error)) {
-                return;
+            if (!expected.isInstance(error)) {
+                throw new AssertionError(message, error);
             }
-            throw new AssertionError("Expected " + expected.getSimpleName() + ".", error);
+            return;
         }
-        throw new AssertionError("Expected " + expected.getSimpleName() + ".");
+        throw new AssertionError(message);
     }
 
     private static void check(boolean condition, String message) {
