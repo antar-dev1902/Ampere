@@ -1,11 +1,10 @@
 package ampere.storage;
 
 import ampere.session.Receipt;
-import java.io.BufferedWriter;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.time.LocalDateTime;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -13,36 +12,42 @@ import java.util.List;
 import java.util.Queue;
 
 /**
- * Exports one receipt as a plain UTF-8 text file (receipt-<sessionId>.txt),
+ * Exports one receipt's text summary into the receipt_exports table using JDBC,
  * and provides a producer-consumer ExportQueue for background receipt export.
  */
-public class TextReceiptWriter {
+public class ReceiptExporter {
 
-    public record ExportResult(long sessionId, Path path, String errorMessage) {}
+    public record ExportResult(long sessionId, String location, String errorMessage) {}
 
-    private final Path directory;
-
-    public TextReceiptWriter(Path directory) {
-        if (directory == null) {
-            throw new IllegalArgumentException("Output directory is required.");
-        }
-        this.directory = directory;
-    }
-
-    // Writes the receipt summary to receipt-<sessionId>.txt and returns the file path
-    public Path write(Receipt receipt) throws IOException {
+    // Saves the receipt summary (replacing an older export of the same session) and returns where it went
+    public String write(Receipt receipt) throws SQLException {
         if (receipt == null) {
             throw new IllegalArgumentException("Receipt must not be null.");
         }
 
-        Files.createDirectories(directory);
-        Path target = directory.resolve("receipt-" + receipt.getSessionId() + ".txt");
-
-        try (BufferedWriter writer = Files.newBufferedWriter(target, StandardCharsets.UTF_8)) {
-            writer.write(receipt.summary());
-            writer.newLine();
+        try (Connection connection = Database.connect()) {
+            connection.setAutoCommit(false);
+            try {
+                try (PreparedStatement delete = connection.prepareStatement(
+                        "DELETE FROM " + Database.EXPORTS_TABLE + " WHERE session_id = ?")) {
+                    delete.setLong(1, receipt.getSessionId());
+                    delete.executeUpdate();
+                }
+                try (PreparedStatement insert = connection.prepareStatement(
+                        "INSERT INTO " + Database.EXPORTS_TABLE
+                                + " (session_id, summary, exported_at) VALUES (?, ?, ?)")) {
+                    insert.setLong(1, receipt.getSessionId());
+                    insert.setString(2, receipt.summary());
+                    insert.setString(3, LocalDateTime.now().toString());
+                    insert.executeUpdate();
+                }
+                connection.commit();
+            } catch (SQLException e) {
+                connection.rollback();
+                throw e;
+            }
         }
-        return target;
+        return Database.EXPORTS_TABLE + " table (session_id=" + receipt.getSessionId() + ")";
     }
 
     /**
@@ -50,7 +55,7 @@ public class TextReceiptWriter {
      */
     public static final class ExportQueue {
 
-        private final TextReceiptWriter writer;
+        private final ReceiptExporter exporter;
         private final Object monitor = new Object();
         private final Queue<Receipt> jobs = new ArrayDeque<>();
         private final List<ExportResult> results = new ArrayList<>();
@@ -60,11 +65,11 @@ public class TextReceiptWriter {
         private boolean closed = false;
         private Thread worker;
 
-        public ExportQueue(TextReceiptWriter writer) {
-            if (writer == null) {
-                throw new IllegalArgumentException("TextReceiptWriter is required.");
+        public ExportQueue(ReceiptExporter exporter) {
+            if (exporter == null) {
+                throw new IllegalArgumentException("ReceiptExporter is required.");
             }
-            this.writer = writer;
+            this.exporter = exporter;
         }
 
         // Starts the single background consumer thread once
@@ -147,12 +152,12 @@ public class TextReceiptWriter {
                         job = jobs.remove();
                     }
 
-                    // Run file I/O outside the queue monitor
+                    // Run database work outside the queue monitor
                     ExportResult result;
                     try {
-                        Path writtenPath = writer.write(job);
-                        result = new ExportResult(job.getSessionId(), writtenPath, null);
-                    } catch (IOException | RuntimeException error) {
+                        String location = exporter.write(job);
+                        result = new ExportResult(job.getSessionId(), location, null);
+                    } catch (SQLException | RuntimeException error) {
                         String message = error.getMessage();
                         if (message == null || message.trim().isEmpty()) {
                             message = error.getClass().getSimpleName();

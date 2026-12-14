@@ -5,16 +5,15 @@ import ampere.charger.Charger;
 import ampere.request.ChargingRequest;
 import ampere.session.Receipt;
 import ampere.station.ChargingStation;
-import ampere.storage.BinarySessionBackup;
-import ampere.storage.CsvSessionStore;
-import ampere.storage.TextReceiptWriter;
+import ampere.storage.ReceiptExporter;
+import ampere.storage.SessionStore;
 import ampere.thread.StationMonitor;
 import ampere.vehicle.DuplicateVehicleException;
 import ampere.vehicle.InvalidVehicleException;
 import ampere.vehicle.Vehicle;
 import ampere.vehicle.VehicleRegistrationValidator;
 import ampere.vehicle.VehicleRegistry;
-import java.io.IOException;
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashSet;
@@ -35,28 +34,28 @@ public class ConsoleMenu {
     private final VehicleRegistry registry;
     private final ChargingStation station;
     private final StationMonitor monitor;
-    private final CsvSessionStore csvStore;
-    private final BinarySessionBackup binaryBackup;
-    private final TextReceiptWriter.ExportQueue exportQueue;
+    private final SessionStore sessionStore;
+    private final SessionStore backupStore;
+    private final ReceiptExporter.ExportQueue exportQueue;
     private final Set<Long> exportedSessionIds = new HashSet<>();
 
     public ConsoleMenu(ConsoleInput input,
                        VehicleRegistry registry,
                        ChargingStation station,
                        StationMonitor monitor,
-                       CsvSessionStore csvStore,
-                       BinarySessionBackup binaryBackup,
-                       TextReceiptWriter.ExportQueue exportQueue) {
+                       SessionStore sessionStore,
+                       SessionStore backupStore,
+                       ReceiptExporter.ExportQueue exportQueue) {
         if (input == null || registry == null || station == null || monitor == null
-                || csvStore == null || binaryBackup == null || exportQueue == null) {
+                || sessionStore == null || backupStore == null || exportQueue == null) {
             throw new IllegalArgumentException("All menu dependencies are required.");
         }
         this.input = input;
         this.registry = registry;
         this.station = station;
         this.monitor = monitor;
-        this.csvStore = csvStore;
-        this.binaryBackup = binaryBackup;
+        this.sessionStore = sessionStore;
+        this.backupStore = backupStore;
         this.exportQueue = exportQueue;
     }
 
@@ -93,7 +92,7 @@ public class ConsoleMenu {
             } else if ("10".equals(trimmed)) {
                 handleQueueExport();
             } else if ("11".equals(trimmed)) {
-                handleSaveCsv();
+                handleSaveHistory();
             } else if ("12".equals(trimmed)) {
                 handleSaveBackup();
             } else if ("13".equals(trimmed)) {
@@ -129,9 +128,9 @@ public class ConsoleMenu {
         System.out.println("8  Sort by cost");
         System.out.println("9  Totals and daily summary");
         System.out.println("10 Export receipt (queue)");
-        System.out.println("11 Save CSV");
-        System.out.println("12 Write binary backup");
-        System.out.println("13 Restore binary backup");
+        System.out.println("11 Save history to database");
+        System.out.println("12 Write database backup");
+        System.out.println("13 Restore database backup");
         System.out.println("14 Filter history by registration");
         System.out.println("15 Monitor sample");
         System.out.println("16 Expanded reports");
@@ -269,30 +268,30 @@ public class ConsoleMenu {
         }
     }
 
-    private void handleSaveCsv() {
+    private void handleSaveHistory() {
         try {
-            csvStore.save(station.getHistory());
-            System.out.println("Saved history to CSV.");
-        } catch (IOException exception) {
-            System.out.println("CSV save failed: " + exception.getMessage());
+            sessionStore.save(station.getHistory());
+            System.out.println("Saved history to database.");
+        } catch (SQLException exception) {
+            System.out.println("Database save failed: " + exception.getMessage());
         }
     }
 
     private void handleSaveBackup() {
         try {
-            binaryBackup.save(station.getHistory());
-            System.out.println("Saved binary backup.");
-        } catch (IOException exception) {
-            System.out.println("Binary backup failed: " + exception.getMessage());
+            backupStore.save(station.getHistory());
+            System.out.println("Saved database backup.");
+        } catch (SQLException exception) {
+            System.out.println("Database backup failed: " + exception.getMessage());
         }
     }
 
     private void handleRestoreBackup() {
         try {
-            List<Receipt> loaded = binaryBackup.load();
+            List<Receipt> loaded = backupStore.load();
             station.restoreHistory(loaded);
-            System.out.println("Restored " + loaded.size() + " receipts from binary backup.");
-        } catch (IOException | IllegalArgumentException | IllegalStateException exception) {
+            System.out.println("Restored " + loaded.size() + " receipts from database backup.");
+        } catch (SQLException | IllegalArgumentException | IllegalStateException exception) {
             System.out.println("Restore failed: " + exception.getMessage());
         }
     }
@@ -389,17 +388,17 @@ public class ConsoleMenu {
         printReceipts(pageResults, "No matching receipts on page " + page + ".");
     }
 
-    public void printExportResults(List<TextReceiptWriter.ExportResult> results, boolean notifyEmpty) {
+    public void printExportResults(List<ReceiptExporter.ExportResult> results, boolean notifyEmpty) {
         if (results.isEmpty()) {
             if (notifyEmpty) {
                 System.out.println("No completed export results yet.");
             }
             return;
         }
-        for (TextReceiptWriter.ExportResult result : results) {
-            if (result.errorMessage() == null && result.path() != null) {
+        for (ReceiptExporter.ExportResult result : results) {
+            if (result.errorMessage() == null && result.location() != null) {
                 exportedSessionIds.add(result.sessionId());
-                System.out.println("Exported receipt #" + result.sessionId() + " to " + result.path());
+                System.out.println("Exported receipt #" + result.sessionId() + " to " + result.location());
             } else {
                 System.out.println("Export failed for receipt #" + result.sessionId()
                         + ": " + result.errorMessage());
