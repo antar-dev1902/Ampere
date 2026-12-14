@@ -2,13 +2,12 @@ package ampere.app;
 
 import ampere.session.Receipt;
 import ampere.station.ChargingStation;
-import ampere.storage.BinarySessionBackup;
-import ampere.storage.CsvSessionStore;
-import ampere.storage.TextReceiptWriter;
+import ampere.storage.Database;
+import ampere.storage.ReceiptExporter;
+import ampere.storage.SessionStore;
 import ampere.thread.StationMonitor;
 import ampere.vehicle.VehicleRegistry;
-import java.io.IOException;
-import java.nio.file.Path;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Scanner;
 
@@ -21,30 +20,27 @@ public final class AmpereApp {
     }
 
     public static void main(String[] args) {
-        Path csvPath = Path.of("data", "sessions.csv");
-        Path backupPath = Path.of("data", "sessions.bin");
-        Path receiptsDir = Path.of("data", "receipts");
-
-        CsvSessionStore csvStore = new CsvSessionStore(csvPath);
-        BinarySessionBackup binaryBackup = new BinarySessionBackup(backupPath);
+        SessionStore sessionStore = new SessionStore(Database.SESSIONS_TABLE);
+        SessionStore backupStore = new SessionStore(Database.BACKUP_TABLE);
         ChargingStation station = new ChargingStation();
         VehicleRegistry registry = new VehicleRegistry();
 
         try {
-            List<Receipt> loaded = csvStore.load();
+            Database.createTables();
+            List<Receipt> loaded = sessionStore.load();
             station.restoreHistory(loaded);
             if (!loaded.isEmpty()) {
-                System.out.println("Loaded " + loaded.size() + " completed receipt(s) from " + csvPath);
+                System.out.println("Loaded " + loaded.size() + " completed receipt(s) from the database.");
             }
-        } catch (IOException | IllegalArgumentException exception) {
-            System.out.println("Failed to load " + csvPath + ": " + exception.getMessage());
-            System.out.println("Fix or remove the malformed file before restarting.");
+        } catch (SQLException | IllegalArgumentException exception) {
+            System.out.println("Failed to load from the database: " + exception.getMessage());
+            System.out.println("Check the JDBC driver jar is on the classpath and the database settings in Database.java.");
             return;
         }
 
         StationMonitor monitor = new StationMonitor(station);
-        TextReceiptWriter.ExportQueue exportQueue =
-                new TextReceiptWriter.ExportQueue(new TextReceiptWriter(receiptsDir));
+        ReceiptExporter.ExportQueue exportQueue =
+                new ReceiptExporter.ExportQueue(new ReceiptExporter());
         exportQueue.start();
 
         System.out.println("Ampere EV Charging Station Management System (CE-IV)");
@@ -53,7 +49,7 @@ public final class AmpereApp {
         ConsoleMenu menu = null;
         try (Scanner scanner = new Scanner(System.in)) {
             ConsoleInput input = new ConsoleInput(scanner);
-            menu = new ConsoleMenu(input, registry, station, monitor, csvStore, binaryBackup, exportQueue);
+            menu = new ConsoleMenu(input, registry, station, monitor, sessionStore, backupStore, exportQueue);
             monitor.start();
             menu.run();
         } catch (InterruptedException exception) {
@@ -82,13 +78,13 @@ public final class AmpereApp {
                 System.out.println("Interrupted while waiting for background exports.");
             }
 
-            List<TextReceiptWriter.ExportResult> remaining = exportQueue.drainResults();
+            List<ReceiptExporter.ExportResult> remaining = exportQueue.drainResults();
             if (menu != null) {
                 menu.printExportResults(remaining, false);
             } else {
-                for (TextReceiptWriter.ExportResult result : remaining) {
-                    if (result.errorMessage() == null && result.path() != null) {
-                        System.out.println("Exported receipt #" + result.sessionId() + " to " + result.path());
+                for (ReceiptExporter.ExportResult result : remaining) {
+                    if (result.errorMessage() == null && result.location() != null) {
+                        System.out.println("Exported receipt #" + result.sessionId() + " to " + result.location());
                     } else {
                         System.out.println("Export failed for receipt #" + result.sessionId()
                                 + ": " + result.errorMessage());
@@ -97,9 +93,9 @@ public final class AmpereApp {
             }
 
             try {
-                csvStore.save(station.getHistory());
-            } catch (IOException exception) {
-                System.out.println("Failed to save CSV history on exit: " + exception.getMessage());
+                sessionStore.save(station.getHistory());
+            } catch (SQLException exception) {
+                System.out.println("Failed to save history to the database on exit: " + exception.getMessage());
             }
         }
     }
