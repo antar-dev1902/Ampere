@@ -18,19 +18,13 @@ javac -encoding UTF-8 --release 17 -Xlint:all -d out $javaFiles
 java -cp out ampere.app.AmpereApp
 ```
 
-Run the concurrency and threading demonstration:
-
-```powershell
-java -cp out ampere.thread.ConcurrentRequestDemo
-```
-
 ## Package Layout
 - `ampere.app` — entry point, console input helper, and menu (`AmpereApp`, `ConsoleMenu`, `ConsoleInput`)
 - `ampere.vehicle` — vehicle model, validator, registry, and checked vehicle exceptions (`Vehicle`, `VehicleRegistry`, `VehicleRegistrationValidator`, `InvalidVehicleException`, `DuplicateVehicleException`)
 - `ampere.request` — validated charging requests (`ChargingRequest`, `DuplicateChargingRequestException`)
 - `ampere.charger` — charger hierarchy (`Charger`, `ACCharger`, `DCFastCharger`)
 - `ampere.station` — bay grid, station coordination, and waiting queue (`ChargingBay`, `ChargingStation`, `StationLayout`, `WaitingQueue`)
-- `ampere.thread` — worker task and concurrency demo (`ChargingTask`, `ConcurrentRequestDemo`)
+- `ampere.thread` — charging worker and station monitor (`ChargingTask`, `StationMonitor`)
 - `ampere.session` — live session state, immutable snapshots, and receipts (`ChargingSession`, `StationSnapshot`, `Receipt`)
 - `ampere.billing` — peak-aware billing, energy meter, and reports (`BillingService`, `SimulatedEnergyMeter`, `SessionReportService`, `SessionCostComparator`)
 - `ampere.storage` — CSV store, background text receipt export queue, and binary backup (`CsvSessionStore`, `TextReceiptWriter`, `BinarySessionBackup`)
