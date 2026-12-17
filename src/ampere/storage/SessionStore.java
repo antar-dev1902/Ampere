@@ -58,7 +58,7 @@ public class SessionStore {
         return Collections.unmodifiableList(loaded);
     }
 
-    // Replaces the table contents with the given receipts (all or nothing)
+    // Only add new receipts. Another terminal may have saved more since we started.
     public void save(List<Receipt> receipts) throws SQLException {
         if (receipts == null) {
             throw new IllegalArgumentException("Receipts list must not be null.");
@@ -67,14 +67,12 @@ public class SessionStore {
 
         String insert = "INSERT INTO " + table + " (session_id, registration, driver_name, bay_id, type, "
                 + "started_at, finished_at, delivered_kwh, rate_per_kwh, total_rupees) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                + "ON DUPLICATE KEY UPDATE session_id = session_id";
 
         try (Connection connection = Database.connect()) {
             connection.setAutoCommit(false);
             try {
-                try (Statement statement = connection.createStatement()) {
-                    statement.executeUpdate("DELETE FROM " + table);
-                }
                 try (PreparedStatement ps = connection.prepareStatement(insert)) {
                     for (Receipt receipt : copy) {
                         ps.setLong(1, receipt.getSessionId());
