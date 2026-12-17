@@ -1,23 +1,28 @@
 # Ampere
 
-Ampere is a console-based EV Charging Station Management and Billing System written in Java 17. Completed sessions, backups and exported receipts are stored in a database using plain JDBC.
+Ampere is a console-based EV Charging Station Management and Billing System written in Java 17. Completed sessions, backups and exported receipts are stored in MySQL using JDBC.
 
 ## Prerequisites
 - JDK 17 or newer on `PATH` (`javac` and `java`).
-- A JDBC driver jar. The SQLite driver is included in `lib/sqlite-jdbc-3.36.0.3.jar`, so no database server needs to be installed.
-- To use MySQL (or another database) instead, change `URL`, `USER` and `PASSWORD` in `src/ampere/storage/Database.java` and add that database's driver jar to the classpath.
+- A running MySQL server. Ampere defaults to localhost on port 3306 and uses the ampere database.
+- MySQL Connector/J is included in `lib/mysql-connector-j-26.10.0.jar`.
 - Always compile the full `src/` tree from the project root; compiling `AmpereApp.java` alone inside `src/ampere/app/` will fail because cross-package dependencies will not be on the source/class path.
 
-## Compiling and Running (Windows PowerShell)
+## Running in VS Code on Windows
 
-Run from the project root (`Ampere/`):
+Open the project folder in VS Code and run `AmpereApp.java` in the integrated terminal. When prompted, enter your MySQL password. The app also accepts `AMPERE_DB_PASSWORD` from the environment. The default connection creates the ampere database if it is missing and the user has permission.
 
-```powershell
-New-Item -ItemType Directory -Path out -Force | Out-Null
-$javaFiles = @(Get-ChildItem -LiteralPath src -Recurse -Filter '*.java' -File | ForEach-Object FullName)
-javac -encoding UTF-8 --release 17 -Xlint:all -d out $javaFiles
-java -cp "out;lib/sqlite-jdbc-3.36.0.3.jar" ampere.app.AmpereApp
+To rebuild from the project root in a Command Prompt terminal, run these lines. The jar command includes the MySQL driver in `out` for the short launch command.
+
+```bat
+javac -encoding UTF-8 --release 17 -d out -sourcepath src src\ampere\app\AmpereApp.java
+cd out
+jar -xf ..\lib\mysql-connector-j-26.10.0.jar com/mysql META-INF/services/java.sql.Driver
+cd ..
+java -cp out ampere.app.AmpereApp
 ```
+
+The default MySQL account is `root`. Set `AMPERE_DB_USER` for a different account or `AMPERE_DB_URL` for a different JDBC URL. Give the account access to the database. Ampere creates its tables on startup.
 
 ## Package Layout
 - `ampere.app` — entry point, console input helper, and menu (`AmpereApp`, `ConsoleMenu`, `ConsoleInput`)
@@ -44,13 +49,14 @@ java -cp "out;lib/sqlite-jdbc-3.36.0.3.jar" ampere.app.AmpereApp
 10 Export receipt (queue)
 11 Save history to database
 12 Write database backup
-13 Restore database backup
 14 Filter history by registration
 15 Monitor sample
 16 Expanded reports (1 Paged search, 2 Unique registrations, 3 Top 5 by cost)
 17 Export results
 0  Exit
 ```
+
+Type `back` at any form prompt to cancel. Option 6 returns to the menu after at most 40 seconds if more vehicles are waiting. On exit, the station skips any remaining simulated delays after 35 seconds and completes accepted requests.
 
 ## Reports & Background Export
 - **Option 10 (Export receipt):** Queues a completed receipt into `ReceiptExporter.ExportQueue` and prints `Export queued` immediately. The background worker saves the receipt text into the `receipt_exports` table independently while you continue using the menu.
@@ -60,14 +66,15 @@ java -cp "out;lib/sqlite-jdbc-3.36.0.3.jar" ampere.app.AmpereApp
 ## Registration, Rates & Storage Paths
 - **Registration Normalization:** Whitespace and ASCII hyphens (`-`) are removed and letters are uppercased with `Locale.ROOT`. The normalized registration must be 4–12 ASCII letters/digits (e.g. `PB01AB1234`).
 - **Per-Run Registrations:** Vehicle details are in memory per run and must be registered again after restarting. Completed receipts persist in the database.
-- **Charging Ticks & Rates:** Normal ticks take `350 ms`. `AC` delivers up to `1 kWh/tick` (`12 Rs/kWh` off-peak), `DC` delivers up to `3 kWh/tick` (`18 Rs/kWh` off-peak), with `+3 Rs/kWh` peak surcharge for sessions starting `18:00`–`21:59` station-local time.
-- **Database (SQLite file `data/ampere.db`, created automatically):**
+- **Charging Ticks & Rates:** Large requests use 100 ticks (about 35 seconds per session) and keep the full energy and cost. Normal ticks take `350 ms`. `AC` delivers up to `1 kWh/tick` (`12 Rs/kWh` off-peak), `DC` delivers up to `3 kWh/tick` (`18 Rs/kWh` off-peak), with `+3 Rs/kWh` peak surcharge for sessions starting `18:00`–`21:59` station-local time.
+- **MySQL database:**
   - `sessions` table — primary completed history (loaded at start, saved by option 11 and on exit)
-  - `sessions_backup` table — optional backup (options 12 and 13)
+  - `sessions_backup` table — optional backup (option 12)
+  - `session_ids` table — MySQL assigns unique IDs across open terminals
   - `receipt_exports` table — exported receipt text (option 10)
 
 ## End-to-End Sample Input
-Start `java -cp "out;lib/sqlite-jdbc-3.36.0.3.jar" ampere.app.AmpereApp` and enter one line per prompt:
+Start `java -cp out ampere.app.AmpereApp` with a fresh database and enter one line per prompt:
 
 ```text
 1
