@@ -14,6 +14,7 @@ import ampere.vehicle.Vehicle;
 import ampere.vehicle.VehicleRegistrationValidator;
 import ampere.vehicle.VehicleRegistry;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashSet;
@@ -80,8 +81,11 @@ public class ConsoleMenu {
             } else if ("5".equals(trimmed)) {
                 printReceipts(station.getHistory(), "No completed sessions yet.");
             } else if ("6".equals(trimmed)) {
-                station.awaitIdle();
-                System.out.println("Station is idle.");
+                if (station.awaitIdle(Duration.ofSeconds(40))) {
+                    System.out.println("Station is idle.");
+                } else {
+                    System.out.println("Still charging in the background. Use 4 to check progress.");
+                }
             } else if ("7".equals(trimmed)) {
                 handleCancel();
             } else if ("8".equals(trimmed)) {
@@ -95,8 +99,6 @@ public class ConsoleMenu {
                 handleSaveHistory();
             } else if ("12".equals(trimmed)) {
                 handleSaveBackup();
-            } else if ("13".equals(trimmed)) {
-                handleRestoreBackup();
             } else if ("14".equals(trimmed)) {
                 handleFilterByRegistration();
             } else if ("15".equals(trimmed)) {
@@ -110,7 +112,7 @@ public class ConsoleMenu {
                 System.out.println("Exiting. Draining accepted work...");
                 return;
             } else {
-                System.out.println("Invalid choice. Enter 0 to 17.");
+                System.out.println("Invalid choice. Enter 0 to 12 or 14 to 17.");
             }
         }
     }
@@ -130,12 +132,12 @@ public class ConsoleMenu {
         System.out.println("10 Export receipt (queue)");
         System.out.println("11 Save history to database");
         System.out.println("12 Write database backup");
-        System.out.println("13 Restore database backup");
         System.out.println("14 Filter history by registration");
         System.out.println("15 Monitor sample");
         System.out.println("16 Expanded reports");
         System.out.println("17 Export results");
         System.out.println("0  Exit");
+        System.out.println("Type back at any input prompt to cancel the form.");
         System.out.print("Choice: ");
     }
 
@@ -286,16 +288,6 @@ public class ConsoleMenu {
         }
     }
 
-    private void handleRestoreBackup() {
-        try {
-            List<Receipt> loaded = backupStore.load();
-            station.restoreHistory(loaded);
-            System.out.println("Restored " + loaded.size() + " receipts from database backup.");
-        } catch (SQLException | IllegalArgumentException | IllegalStateException exception) {
-            System.out.println("Restore failed: " + exception.getMessage());
-        }
-    }
-
     private void handleFilterByRegistration() {
         String raw = input.promptNonBlank("Registration to filter: ");
         if (raw == null) {
@@ -318,7 +310,7 @@ public class ConsoleMenu {
             System.out.println("1 Paged search");
             System.out.println("2 Unique registrations");
             System.out.println("3 Top 5 by cost");
-            System.out.println("0 Back");
+            System.out.println("0 Back (or type back)");
             System.out.print("Report choice: ");
 
             String choice = input.readLine();
@@ -342,7 +334,7 @@ public class ConsoleMenu {
             } else if ("3".equals(trimmed)) {
                 SessionReportService reports = new SessionReportService(station.getHistory());
                 printReceipts(reports.topByCost(5), "No completed sessions yet.");
-            } else if ("0".equals(trimmed)) {
+            } else if ("0".equals(trimmed) || "back".equalsIgnoreCase(trimmed)) {
                 return;
             } else {
                 System.out.println("Invalid choice. Enter 0 to 3.");
@@ -368,12 +360,12 @@ public class ConsoleMenu {
         }
 
         LocalDate dateFilter = input.promptOptionalDate();
-        if (input.isEof()) {
+        if (input.isCancelled()) {
             return;
         }
 
         Charger.Type typeFilter = input.promptOptionalChargerType();
-        if (input.isEof()) {
+        if (input.isCancelled()) {
             return;
         }
 
@@ -409,7 +401,7 @@ public class ConsoleMenu {
     private String promptValidRegistration() {
         while (true) {
             System.out.print("Registration (e.g. PB01AB1234): ");
-            String line = input.readLine();
+            String line = input.readField();
             if (line == null) {
                 return null;
             }

@@ -12,15 +12,14 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 public final class ChargingStation {
-    private static final int TICK_MILLIS = 350;
-
     public record Submission(boolean started, long sessionId, String bayId) {}
 
     private record Handoff(ChargingSession next, Throwable failure) {}
@@ -33,19 +32,32 @@ public final class ChargingStation {
     // This station's intrinsic lock protects occupancy, the queue, and all live sessions.
     private final LinkedHashMap<String, ChargingSession> active = new LinkedHashMap<>();
     private final WaitingQueue waiting = new WaitingQueue();
-    private final HashSet<String> openRegistrations = new HashSet<>();
+    // Reserve the ID before queueing, so a handoff needs no database connection.
+    private final HashMap<String, Long> openRegistrations = new HashMap<>();
+    private LongSupplier sessionIds;
     private ArrayList<Receipt> history = new ArrayList<>();
     private long nextId = 1;
     private boolean accepting = true;
+    private volatile long stopDelaysAt = Long.MAX_VALUE;
 
     public ChargingStation() {
-        this(StationLayout.standardGrid(), Clock.systemDefaultZone(), registration -> Thread.sleep(TICK_MILLIS));
+        this(StationLayout.standardGrid(), Clock.systemDefaultZone(), registration -> Thread.sleep(SimulatedEnergyMeter.TICK_MILLIS));
+    }
+
+    public ChargingStation(LongSupplier sessionIds) {
+        this();
+        this.sessionIds = Objects.requireNonNull(sessionIds);
     }
 
     public ChargingStation(ChargingBay[][] layout, Clock clock, ChargingTask.TickDelay delay) {
         this.grid = StationLayout.copyGrid(layout);
         this.clock = Objects.requireNonNull(clock, "Clock is required.");
-        this.delay = Objects.requireNonNull(delay, "Tick delay is required.");
+        Objects.requireNonNull(delay, "Tick delay is required.");
+        this.delay = registration -> {
+            if (System.currentTimeMillis() < stopDelaysAt) {
+                delay.awaitTick(registration);
+            }
+        };
     }
 
     public Submission submit(ChargingRequest request) {
@@ -56,24 +68,22 @@ public final class ChargingStation {
                 throw new IllegalStateException("The station is no longer accepting requests.");
             }
             String registration = request.getVehicle().getRegistration();
-            if (openRegistrations.contains(registration)) {
+            if (openRegistrations.containsKey(registration)) {
                 throw new IllegalArgumentException("Vehicle already waiting or charging: " + registration);
             }
             ChargingBay bay = findFreeBay(request.getType());
 
-            // Every queued request needs a future ID, and nextId must remain representable.
-            int queuedCount = openRegistrations.size() - active.size();
-            if (Long.MAX_VALUE - nextId <= queuedCount) {
+            if (nextId == Long.MAX_VALUE) {
                 throw new IllegalStateException("No more session IDs are available.");
             }
-
+            // Standalone station tests can still run without MySQL.
+            long id = sessionIds == null ? nextId++ : sessionIds.getAsLong();
+            openRegistrations.put(registration, id);
             if (bay == null) {
                 waiting.add(request);
-                openRegistrations.add(registration);
                 return new Submission(false, 0, "");
             }
             session = reserve(request, bay);
-            openRegistrations.add(registration);
         }
         startWorker(session, null);
         return new Submission(true, session.getId(), session.getBay().getId());
@@ -106,10 +116,9 @@ public final class ChargingStation {
             return false;
         }
         ChargingRequest request = session.getRequest();
-        int remaining = request.getRequestedKwh() - session.getDeliveredKwh();
-        if (remaining > 0) {
-            int step = request.getType() == Charger.Type.DC ? 3 : 1;
-            session.addEnergy(Math.min(step, remaining));
+        int step = SimulatedEnergyMeter.nextIncrement(request, session.getDeliveredKwh());
+        if (step > 0) {
+            session.addEnergy(step);
         }
         return session.getDeliveredKwh() == request.getRequestedKwh();
     }
@@ -184,6 +193,8 @@ public final class ChargingStation {
 
     public synchronized void stopAccepting() {
         accepting = false;
+        // On exit, finish all accepted requests but only simulate delays for 35 seconds.
+        stopDelaysAt = System.currentTimeMillis() + 35_000;
     }
 
     public synchronized void awaitIdle() throws InterruptedException {
@@ -243,12 +254,12 @@ public final class ChargingStation {
     private ChargingSession reserve(ChargingRequest request, ChargingBay bay) {
         LocalDateTime startedAt = LocalDateTime.now(clock);
         int rate = billing.rateAt(bay.getCharger(), startedAt);
-        ChargingSession session = new ChargingSession(nextId, request, bay, startedAt, rate);
-        Thread worker = new Thread(new ChargingTask(this, session, delay), "ampere-charge-" + nextId);
+        long id = openRegistrations.get(request.getVehicle().getRegistration());
+        ChargingSession session = new ChargingSession(id, request, bay, startedAt, rate);
+        Thread worker = new Thread(new ChargingTask(this, session, delay), "ampere-charge-" + id);
         worker.setDaemon(false);
         session.attachWorker(worker);
         active.put(bay.getId(), session);
-        nextId++;
         return session;
     }
 

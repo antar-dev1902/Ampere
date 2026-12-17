@@ -22,7 +22,7 @@ public final class AmpereApp {
     public static void main(String[] args) {
         SessionStore sessionStore = new SessionStore(Database.SESSIONS_TABLE);
         SessionStore backupStore = new SessionStore(Database.BACKUP_TABLE);
-        ChargingStation station = new ChargingStation();
+        ChargingStation station = new ChargingStation(Database::nextSessionId);
         VehicleRegistry registry = new VehicleRegistry();
 
         try {
@@ -34,7 +34,7 @@ public final class AmpereApp {
             }
         } catch (SQLException | IllegalArgumentException exception) {
             System.out.println("Failed to load from the database: " + exception.getMessage());
-            System.out.println("Check the JDBC driver jar is on the classpath and the database settings in Database.java.");
+            System.out.println("Check MySQL and the JDBC driver. Use the VS Code terminal or set AMPERE_DB_PASSWORD.");
             return;
         }
 

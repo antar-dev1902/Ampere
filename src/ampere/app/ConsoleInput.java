@@ -14,7 +14,7 @@ import java.util.Set;
 public class ConsoleInput {
 
     private final Scanner scanner;
-    private boolean eof = false;
+    private boolean cancelled;
 
     public ConsoleInput(Scanner scanner) {
         if (scanner == null) {
@@ -23,22 +23,31 @@ public class ConsoleInput {
         this.scanner = scanner;
     }
 
-    public boolean isEof() {
-        return eof;
+    public boolean isCancelled() {
+        return cancelled;
     }
 
     public String readLine() {
         if (!scanner.hasNextLine()) {
-            eof = true;
             return null;
         }
         return scanner.nextLine();
     }
 
+    // A blank filter means "all". Back or end of input cancels the whole form.
+    public String readField() {
+        String line = readLine();
+        cancelled = line == null || line.trim().equalsIgnoreCase("back");
+        if (cancelled) {
+            return null;
+        }
+        return line;
+    }
+
     public String promptNonBlank(String prompt) {
         while (true) {
             System.out.print(prompt);
-            String line = readLine();
+            String line = readField();
             if (line == null) {
                 return null;
             }
@@ -51,7 +60,7 @@ public class ConsoleInput {
 
     public String promptOptionalText(String prompt) {
         System.out.print(prompt);
-        String line = readLine();
+        String line = readField();
         if (line == null) {
             return null;
         }
@@ -61,7 +70,7 @@ public class ConsoleInput {
     public String promptDriverName() {
         while (true) {
             System.out.print("Driver name: ");
-            String line = readLine();
+            String line = readField();
             if (line == null) {
                 return null;
             }
@@ -76,7 +85,7 @@ public class ConsoleInput {
     public Integer promptInt(String prompt) {
         while (true) {
             System.out.print(prompt);
-            String line = readLine();
+            String line = readField();
             if (line == null) {
                 return null;
             }
@@ -104,7 +113,7 @@ public class ConsoleInput {
     public Long promptPositiveLong(String prompt) {
         while (true) {
             System.out.print(prompt);
-            String line = readLine();
+            String line = readField();
             if (line == null) {
                 return null;
             }
@@ -123,7 +132,7 @@ public class ConsoleInput {
     public Set<Charger.Type> promptSupportedTypes() {
         while (true) {
             System.out.print("Supported charger type (AC, DC, or BOTH): ");
-            String line = readLine();
+            String line = readField();
             if (line == null) {
                 return null;
             }
@@ -147,7 +156,7 @@ public class ConsoleInput {
     public Charger.Type promptChargerType() {
         while (true) {
             System.out.print("Charger type (AC or DC): ");
-            String line = readLine();
+            String line = readField();
             if (line == null) {
                 return null;
             }
@@ -164,7 +173,7 @@ public class ConsoleInput {
     public Charger.Type promptOptionalChargerType() {
         while (true) {
             System.out.print("Charger type filter (AC, DC, or Enter for all): ");
-            String line = readLine();
+            String line = readField();
             if (line == null) {
                 return null;
             }
@@ -184,7 +193,7 @@ public class ConsoleInput {
     public LocalDate promptOptionalDate() {
         while (true) {
             System.out.print("Finish date filter (yyyy-MM-dd, or Enter for all): ");
-            String line = readLine();
+            String line = readField();
             if (line == null) {
                 return null;
             }

@@ -13,7 +13,7 @@ public final class SimulatedEnergyMeter {
     private SimulatedEnergyMeter() {
     }
 
-    // Gives 1 kWh per tick for AC or 3 kWh for DC, capped at remaining energy
+    // Normal speed is 1 kWh per tick for AC or 3 for DC.
     public static int nextIncrement(ChargingRequest request, int deliveredKwh) {
         if (request == null) {
             throw new IllegalArgumentException("Charging request is required.");
@@ -34,10 +34,14 @@ public final class SimulatedEnergyMeter {
             step = 1;
         }
 
-        if (step > remaining) {
-            return remaining;
+        // A big request advances by one percent each tick (100 x 350 ms = 35 seconds).
+        int requested = request.getRequestedKwh();
+        if (requested > step * 100) {
+            int percent = (int) (100L * deliveredKwh / requested);
+            int target = (int) Math.ceil(requested * (percent + 1L) / 100.0);
+            return target - deliveredKwh;
         }
-        return step;
+        return Math.min(step, remaining);
     }
 
     // Calculates battery % = floor(100 * (starting + delivered) / capacity)
